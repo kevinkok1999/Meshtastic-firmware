@@ -1,0 +1,36 @@
+name: Preserve verified V30 QA package (private artifact only)
+on:
+  push:
+    branches: [v30-preserve-verified-qa]
+    paths: ['.github/workflows/v30_preserve_verified_qa.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  preserve:
+    if: github.ref == 'refs/heads/v30-preserve-verified-qa'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Confirm original successful build and immutable artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/44316467709")
+          jq -e '.head_sha=="89e2ad221e25303f1f5da898b6ad719ed1969d75" and .conclusion=="success"' <<< "$run" >/dev/null
+          artifact=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/14433690627")
+          jq -e '.expired==false and .workflow_run.id==44316467709 and .digest=="sha256:3ec80d4453ec773bd84c6972d83679a261208ab149df40a864ba17ff20035fd5"' <<< "$artifact" >/dev/null
+          mkdir -p preserved
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize 33554432 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/14433690627/zip" -o preserved/V30-original-unsigned-QA.zip
+          cd preserved
+          printf '%s  %s\n' 3ec80d4453ec773bd84c6972d83679a261208ab149df40a864ba17ff20035fd5 V30-original-unsigned-QA.zip > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          printf '%s\n' 'Original CI artifact, preserved byte-for-byte. Unsigned QA, not release-authorized. Hardware and transport qualification remain required.' > STATUS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: V30-VERIFIED-ORIGINAL-QA-NOT-FOR-RELEASE
+          path: preserved/
+          if-no-files-found: error
+          retention-days: 90
