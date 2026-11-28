@@ -1,0 +1,42 @@
+name: Publish pinned V30 QA prerelease download
+on:
+  pull_request:
+    branches: [v30-full-national-balanced-qa]
+    paths: ['.github/workflows/v30_publish_qa.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'v30-qa-immutable-download'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Fetch and verify exact original QA archive
+        run: |
+          set -euo pipefail
+          run=$(gh api "repos/$GH_REPO/actions/runs/44316467709")
+          jq -e '.head_sha=="89e2ad221e25303f1f5da898b6ad719ed1969d75" and .conclusion=="success"' <<< "$run" >/dev/null
+          artifact=$(gh api "repos/$GH_REPO/actions/artifacts/14433690627")
+          jq -e '.expired==false and .workflow_run.id==44316467709 and .digest=="sha256:3ec80d4453ec773bd84c6972d83679a261208ab149df40a864ba17ff20035fd5"' <<< "$artifact" >/dev/null
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize 5000000 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$GH_REPO/actions/artifacts/14433690627/zip" -o V30-FULL-NL-BALANCED-UNSIGNED-QA.zip
+          echo '3ec80d4453ec773bd84c6972d83679a261208ab149df40a864ba17ff20035fd5  V30-FULL-NL-BALANCED-UNSIGNED-QA.zip' | sha256sum -c -
+          python - <<'PY'
+          import zipfile, json, hashlib
+          with zipfile.ZipFile("V30-FULL-NL-BALANCED-UNSIGNED-QA.zip") as z:
+              m=json.loads(z.read("manifest.json"))
+              assert m["production"] is False and m["board"]=="lilygo-t-deck-plus"
+              assert len(m["artifacts"])==5
+              for a in m["artifacts"]:
+                  b=z.read(a["path"])
+                  assert len(b)==a["size"] and hashlib.sha256(b).hexdigest()==a["sha256"]
+          PY
+      - name: Publish explicitly experimental prerelease only
+        run: |
+          set -euo pipefail
+          gh release create mesh-v30.0.0-pro-qa1 V30-FULL-NL-BALANCED-UNSIGNED-QA.zip --target 89e2ad221e25303f1f5da898b6ad719ed1969d75 --title "V30 PRO QA 1 - experimental test build" --prerelease --latest=false --notes "Unsigned original CI QA build. Spare LILYGO T-Deck Plus EU868 only; physical hardware and browser transport not qualified. Not a production release or emergency-use firmware. Existing firmware releases unchanged. Archive SHA-256: 3ec80d4453ec773bd84c6972d83679a261208ab149df40a864ba17ff20035fd5."
+          gh release download mesh-v30.0.0-pro-qa1 --pattern V30-FULL-NL-BALANCED-UNSIGNED-QA.zip --dir /tmp/v30-verify
+          echo '3ec80d4453ec773bd84c6972d83679a261208ab149df40a864ba17ff20035fd5  /tmp/v30-verify/V30-FULL-NL-BALANCED-UNSIGNED-QA.zip' | sha256sum -c -
