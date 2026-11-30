@@ -77,7 +77,12 @@ namespace {
 static v30rf::Policy v30_rf_policy;
 static v30rf::Decision v30_rf_last{v30rf::Warming, false, 0};
 static void v30RfMaintenanceMax() {
+  static bool sampled = false;
+  static uint32_t lastSample = 0;
   const uint32_t now = millis();
+  if (sampled && uint32_t(now - lastSample) < v30rf::Policy::interval) return;
+  sampled = true;
+  lastSample = now;
   const v30rf::Sample sample{
     now, radio_driver.getPacketsRecv(), radio_driver.getPacketsRecvErrors(),
     radio_driver.getRxEvents(), radio_driver.getRxQueueDrops(),
