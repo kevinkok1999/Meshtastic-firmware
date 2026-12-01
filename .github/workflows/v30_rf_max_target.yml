@@ -1,0 +1,60 @@
+name: V30 RF MAX target compilation
+
+on:
+  pull_request:
+    branches:
+      - v30-full-national-balanced-qa
+    paths:
+      - 'v30/**'
+      - '.github/workflows/v30_rf_max_target.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  target-compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        rf_max: [0, 1]
+    env:
+      RF_MAX: ${{ matrix.rf_max }}
+      QA_MAP_PIN: b75518fdbf161055dcbe747eba03e793ba7822967762fb8cfa35622b4bf316b6
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Reconstruct pinned V30 development firmware
+        run: |
+          git clone --no-checkout https://github.com/ALLFATHER-BV/wadamesh.git upstream-wadamesh
+          git -C upstream-wadamesh fetch --depth 1 origin 6fe6b9f06332708b6ed0cc78958017d0dcc9e35d
+          git -C upstream-wadamesh checkout --detach 6fe6b9f06332708b6ed0cc78958017d0dcc9e35d
+          test "$(git -C upstream-wadamesh rev-parse HEAD)" = 6fe6b9f06332708b6ed0cc78958017d0dcc9e35d
+          for patch in v11 v12 v13 v15 v16 v17 v18 v19 v26 v27 v28 v29; do
+            python "$patch/apply_$patch.py" upstream-wadamesh
+          done
+          python v29/tests/test_contracts.py upstream-wadamesh
+          python v29/tests/test_resilience_model.py upstream-wadamesh
+          python v30/apply_v30.py upstream-wadamesh
+          python v30/apply_map_guard_v30.py upstream-wadamesh
+          python v30/apply_map_native_v30.py upstream-wadamesh
+          cp v30/installer/capture_pio_flash_metadata.py upstream-wadamesh/v30-capture-flash-metadata.py
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('upstream-wadamesh/platformio.ini'); s=p.read_text()
+          marker='[env:LilyGo_TDeck_companion_radio_touch]\n'
+          assert s.count(marker)==1
+          start=s.index('extra_scripts = ',s.index(marker)); end=s.index('\n',start)
+          assert 'merge-bin.py' in s[start:end]
+          p.write_text(s[:end]+', post:v30-capture-flash-metadata.py'+s[end:])
+          PY
+      - name: Compile T-Deck target with selected RF candidate
+        working-directory: upstream-wadamesh
+        run: |
+          set -euo pipefail
+          export PLATFORMIO_BUILD_FLAGS="-DMESH_OFFGRIDNL_V30_EXPERIMENTAL=0 -DMESH_OFFGRIDNL_V30_RF_MAX=${RF_MAX} -DMESH_OFFGRIDNL_V30_NANOMAP_DEV=1 -DMESH_OFFGRIDNL_V30_DEV_NANOMAP_SHA256='\"${QA_MAP_PIN}\"' -DFIRMWARE_RELEASE_TAG='\"v30-rf-compile-only\"' -DFIRMWARE_VERSION='\"MeshOffGridNL V30 RF compile only\"'"
+          pip install platformio==6.2.0 --no-build-isolation
+          pio run -e LilyGo_TDeck_companion_radio_touch
+          pio pkg list -e LilyGo_TDeck_companion_radio_touch > v30-resolved-dependencies.txt

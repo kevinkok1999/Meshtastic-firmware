@@ -8,6 +8,7 @@ from apply_browser_framing_v30 import apply_browser_framing
 from apply_portal_v30 import apply as apply_portal
 from apply_channel_v30 import apply as apply_channel
 from apply_map_guard_v30 import apply as apply_map_guard
+from apply_rf_max_v30 import apply as apply_rf_max
 
 WADAMESH_SHA = "6fe6b9f06332708b6ed0cc78958017d0dcc9e35d"
 MESHCORE_SHA = "edd7ed47f42acf6c64c9fcac551050fdbd531a09"
@@ -77,6 +78,8 @@ def main() -> None:
     apply_portal(root)
     apply_channel(root)
     apply_map_guard(root)
+    # RF health policy is separate from the experimental dispatcher and off by default.
+    apply_rf_max(root)
 
     # V30 sender/receiver integration stays disabled until the real dispatcher
     # completion hook exists. The copied helper is host-tested only; V29 remains

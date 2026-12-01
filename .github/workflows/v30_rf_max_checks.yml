@@ -1,0 +1,29 @@
+name: V30 RF MAX host checks
+
+on:
+  pull_request:
+    branches:
+      - v30-full-national-balanced-qa
+    paths:
+      - "v30/**"
+      - ".github/workflows/v30_rf_max_checks.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  rf-host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Python syntax and host RF policy checks
+        run: |
+          python3 -m py_compile v30/apply_v30.py v30/apply_rf_max_v30.py
+          python3 v30/apply_rf_max_v30.py --self-test
+      - name: Confirm production and experimental RF defaults are unchanged
+        run: |
+          grep -q 'MESH_OFFGRIDNL_V30_EXPERIMENTAL=0' .github/workflows/v30_full_national_qa.yml
+          ! grep -q 'MESH_OFFGRIDNL_V30_RF_MAX=1' .github/workflows/v30_full_national_qa.yml
