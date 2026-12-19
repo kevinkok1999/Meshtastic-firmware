@@ -67,20 +67,33 @@ def main() -> None:
         )
         for name in ("MyMesh.h", "MyMesh.cpp", "main.cpp"):
             (upstream / "src" / name).write_text("// fixture\n", encoding="utf-8")
+        v29 = (REPO / "v29/apply_v29.py").read_text()
+        sender = v29[v29.index("bool MyMesh::v29SendEmergencyRaw("):]
+        sender = sender[:sender.index("\n}")+2]
+        (upstream / "src/MyMesh.cpp").write_text(sender)
+        (upstream / "src/main.cpp").write_text(
+            "#if defined(MESH_OFFGRIDNL_V26)\n// MeshOffGridNL V26 RF guard.\n"
+            "static void v26RfMaintenance() {\n}\n#endif\n"
+        )
+        alerts = v29[v29.index("static void v29EmergencySafeCb"):v29.index("static void v29EmergencyPortalCb")]
+        alerts += v29[v29.index("static void v29EmergencyFamilyCb"):v29.index("static lv_obj_t* v29EmergencyButton")]
+        alerts += v29[v29.index("V29EmergencyFabric::Event ev;"):v29.index("snprintf(detail,")]
         ws = upstream / "src/helpers/esp32/WebSocketCompanionServer.cpp"
         ws.parent.mkdir(parents=True)
         ws.write_text((REPO / "v30/tests/browser_frames/term_fixture.inc").read_text() +
                       "\nvoid WebSocketCompanionServer::serviceMirror(WebMirror& m) {\n"
                       "  WsClientsLock _lk(_client_mtx);          // held for the whole (quick, non-blocking) pass\n}\n")
-        for name in ("V29EmergencyPortal.h", "V29EmergencyPortal.cpp"):
+        for name in ("V29EmergencyPortal.h", "V29EmergencyPortal.cpp", "V29EmergencyFabric.cpp", "V29EmergencyFabric.h"):
             (ws.parent / name).write_bytes((REPO / "v29/overlay/src/helpers/esp32" / name).read_bytes())
         ui = upstream / "src/ui-touch/UITask.cpp"
         ui.parent.mkdir(parents=True)
-        ui.write_text((REPO / "v30/patches/portal/callback_v29.inc").read_text() + "\n" +
+        ui.write_text(alerts + "\n" + (REPO / "v30/patches/portal/callback_v29.inc").read_text() + "\n" +
                       (REPO / "v30/tests/channel_native_fixture.cpp").read_text() + "\n" +
                       '#include "UITask.h"\n' + (REPO / "v30/tests/test_guard_fixture.inc").read_text())
         for _ in range(2):
             subprocess.run(["python", str(APPLIER), str(upstream)], cwd=REPO, check=True)
+        require((upstream / "src/MyMesh.cpp").read_text(), "sendZeroHop(pkt);")
+        require(ui.read_text(), "Ontvangst onbevestigd.")
         require(ui.read_text(), "approvePending")
         require(ui.read_text(), "v30_direct_join::parseKey")
         require(ui.read_text(), "openThreadDetailByIdx(thread_idx, true)")

@@ -1,0 +1,125 @@
+name: V30 PRO RC1 T-Deck Plus
+on:
+  push:
+    branches: [v30-pro-rc1]
+    paths: [v30/**, .github/workflows/v30_rc1.yml]
+permissions:
+  contents: read
+concurrency:
+  group: v30-pro-rc1
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'kevinkok1999/Meshtastic-firmware'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      QA_MAP_PIN: b75518fdbf161055dcbe747eba03e793ba7822967762fb8cfa35622b4bf316b6
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Test V30 modules
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends osmium-tool
+          python -m pip install cryptography==50.0.0 osmium
+          python -m unittest discover -s v30/tests -v
+          python v30/tests/test_transport.py
+          python v30/tests/test_dispatch_patch.py
+          python v30/tests/test_pool_patch.py
+          python v30/apply_rf_max_v30.py --self-test
+          node --test v30/relay/test_v30_*.mjs
+      - name: Validate the permanent, pinned national package
+        run: |
+          set -euo pipefail
+          curl --proto '=https' --proto-redir '=https' --fail --location --retry 3 --max-time 120 --max-filesize 4031869 \
+            https://github.com/kevinkok1999/Meshtastic-firmware/releases/download/mesh-v30.0.0-pro-qa1/V30-FULL-NL-BALANCED-UNSIGNED-QA.zip -o qa1.zip
+          python v30/installer/rc_package.py map qa1.zip national
+          base=v30/overlay/src/ui-touch
+          cc -O2 -c "$base/miniz/miniz_tinfl.c" -o /tmp/v30-miniz.o
+          c++ -std=c++17 -Wall -Wextra -Werror -I "$base" "$base/NanoMapPack.cpp" v30/tests/check_national_native.cpp /tmp/v30-miniz.o -lz -o /tmp/v30-national
+          /tmp/v30-national national/candidate.meshmap
+      - name: Reconstruct pinned V30 PRO firmware
+        run: |
+          git clone --no-checkout https://github.com/ALLFATHER-BV/wadamesh.git upstream-wadamesh
+          git -C upstream-wadamesh fetch --depth 1 origin 6fe6b9f06332708b6ed0cc78958017d0dcc9e35d
+          git -C upstream-wadamesh checkout --detach 6fe6b9f06332708b6ed0cc78958017d0dcc9e35d
+          test "$(git -C upstream-wadamesh rev-parse HEAD)" = 6fe6b9f06332708b6ed0cc78958017d0dcc9e35d
+          for patch in v11 v12 v13 v15 v16 v17 v18 v19 v26 v27 v28 v29; do
+            python "$patch/apply_$patch.py" upstream-wadamesh
+          done
+          python v29/tests/test_contracts.py upstream-wadamesh
+          python v29/tests/test_resilience_model.py upstream-wadamesh
+          python v30/apply_v30.py upstream-wadamesh
+          python v30/apply_map_guard_v30.py upstream-wadamesh
+          python v30/apply_map_native_v30.py upstream-wadamesh
+          cp v30/installer/capture_pio_flash_metadata.py upstream-wadamesh/v30-capture-flash-metadata.py
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('upstream-wadamesh/platformio.ini'); s=p.read_text()
+          marker='[env:LilyGo_TDeck_companion_radio_touch]\n'
+          assert s.count(marker)==1
+          start=s.index('extra_scripts = ',s.index(marker)); end=s.index('\n',start)
+          assert 'merge-bin.py' in s[start:end]
+          p.write_text(s[:end]+', post:v30-capture-flash-metadata.py'+s[end:])
+          PY
+      - name: Compile native map with verified QA pin, no experimental RF
+        working-directory: upstream-wadamesh
+        run: |
+          set -euo pipefail
+          export PLATFORMIO_BUILD_FLAGS="-DMESH_OFFGRIDNL_V30_EXPERIMENTAL=0 -DMESH_OFFGRIDNL_V30_RF_MAX=0 -DMESH_OFFGRIDNL_V30_NANOMAP_DEV=1 -DMESH_OFFGRIDNL_V30_DEV_NANOMAP_SHA256='\"${QA_MAP_PIN}\"' -DFIRMWARE_RELEASE_TAG='\"v30-pro-rc1\"' -DFIRMWARE_VERSION='\"MeshOffGridNL V30 PRO RC1\"'"
+          pip install platformio==6.2.0 --no-build-isolation
+          pio run -e LilyGo_TDeck_companion_radio_touch
+          pio pkg list -e LilyGo_TDeck_companion_radio_touch > v30-resolved-dependencies.txt
+      - name: Assemble and cross-check all five real images (candidate)
+        run: |
+          set -euo pipefail
+          base=upstream-wadamesh/.pio/build/LilyGo_TDeck_companion_radio_touch
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          assert os.environ['QA_MAP_PIN'].encode() in Path('upstream-wadamesh/.pio/build/LilyGo_TDeck_companion_radio_touch/firmware.bin').read_bytes()
+          PY
+          python v30/installer/export_dev_firmware.py --metadata "$base/v30-pio-flash-metadata.json" --build-dir "$base" --output native-dev --source-sha "$GITHUB_SHA"
+          pip install esptool==4.8.1
+          python v30/tests/check_generated_esp_images.py "$base"
+          python v30/installer/build_dev_package.py --bootloader native-dev/bootloader.bin --partition native-dev/partitions.bin --ota-data native-dev/boot_app0.bin --app native-dev/firmware.bin --map national/candidate.meshmap --output candidate
+          python v30/installer/verify_install_manifest.py candidate/manifest.json
+          cp national/{coverage.json,provenance.json} candidate/
+          python v30/installer/rc_package.py package candidate "$GITHUB_SHA"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: v30-rc1-${{ github.sha }}
+          path: |
+            V30-PRO-RC1.zip
+            V30-PRO-RC1.json
+          if-no-files-found: error
+          retention-days: 30
+  publish-candidate:
+    needs: build
+    if: github.repository == 'kevinkok1999/Meshtastic-firmware' && github.ref == 'refs/heads/v30-pro-rc1' && github.event_name == 'push'
+    permissions:
+      contents: write
+      actions: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: v30-rc1-${{ github.sha }}
+      - name: Publish one immutable candidate only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/branches/v30-pro-rc1" --jq .commit.sha)" = "$GITHUB_SHA"
+          test "$(jq -r .source V30-PRO-RC1.json)" = "$GITHUB_SHA"
+          sha=$(sha256sum V30-PRO-RC1.zip | cut -d' ' -f1)
+          test "$sha" = "$(jq -r .sha256 V30-PRO-RC1.json)"
+          gh release create mesh-v30.0.0-pro-rc1 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --prerelease --latest=false --title 'MeshOffGridNL V30 PRO RC1 • T-Deck Plus EU868' \
+            --notes "For compatible LilyGO T-Deck Plus EU868, 16 MiB only. Full Dutch offline map, direct RAW route, queue and duplicate handling. Signed per build. Hardware testing pending. Back up first. Do not rely on this candidate for emergencies. RF MAX disabled. ZIP SHA-256 $sha. Source $GITHUB_SHA." \
+            V30-PRO-RC1.zip V30-PRO-RC1.json

@@ -2,10 +2,12 @@
 """Opt-in V30 receive-chain health policy; no modem or TX changes.
 Run --self-test with a C++11 host compiler. Disabled by default.
 """
-from pathlib import Path
+
+import shutil
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 HEADER = r'''#pragma once
 #include <stdint.h>
@@ -159,7 +161,10 @@ def self_test():
         root = Path(d)
         (root / "V30RfHealthMax.h").write_text(HEADER)
         (root / "test.cpp").write_text(TEST)
-        subprocess.run(["c++", "-std=c++11", "-Wall", "-Wextra", "-Werror",
+        compiler = shutil.which("c++")
+        if not compiler:
+            raise RuntimeError("C++ compiler not available")
+        subprocess.run([compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror",
                         str(root / "test.cpp"), "-o", str(root / "test")], check=True)
         subprocess.run([str(root / "test")], check=True)
         main = root / "src/main.cpp"

@@ -4,6 +4,8 @@ from __future__ import annotations
 import pathlib
 import shutil
 import sys
+
+from apply_delivery_v30 import apply as apply_delivery
 from apply_browser_framing_v30 import apply_browser_framing
 from apply_portal_v30 import apply as apply_portal
 from apply_channel_v30 import apply as apply_channel
@@ -81,9 +83,8 @@ def main() -> None:
     # RF health policy is separate from the experimental dispatcher and off by default.
     apply_rf_max(root)
 
-    # V30 sender/receiver integration stays disabled until the real dispatcher
-    # completion hook exists. The copied helper is host-tested only; V29 remains
-    # the firmware fallback and no experimental path is injected here.
+    # Preserve the signed V29 envelope. The experimental dispatcher stays disabled.
+    apply_delivery(root)
     print("V30 overlay applied: WadaMesh=" + WADAMESH_SHA + " MeshCore=" + MESHCORE_SHA)
 
 
